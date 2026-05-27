@@ -9,7 +9,7 @@ candidates.
 """
 
 import logging
-from typing import List, Dict, Optional
+from typing import Dict, Optional, Union
 import pandas as pd
 
 # Local imports – adjust import paths as needed
@@ -27,7 +27,7 @@ from src.data.database import save_corporate_documents
 logger = logging.getLogger(__name__)
 
 
-def _process_symbol(symbol: str) -> Dict[str, object]:
+def _process_symbol(symbol: str, listed_on: str = "NSE") -> Dict[str, object]:
     """Run the full analysis pipeline for a single ticker.
 
     Returns a dictionary containing the fields required for the final DataFrame.
@@ -40,10 +40,10 @@ def _process_symbol(symbol: str) -> Dict[str, object]:
         price_df = get_price_history(symbol)
         if price_df.empty:
             logger.warning("No price data for %s", symbol)
-            return _empty_result(symbol, "Empty price history")
+            return _empty_result(symbol, "Empty price history", listed_on)
     except Exception as exc:
         logger.exception("Error fetching price for %s", symbol)
-        return _empty_result(symbol, f"Exception fetching data: {exc}")
+        return _empty_result(symbol, f"Exception fetching data: {exc}", listed_on)
 
     # ------------------------------------------------------------------
     # 2️⃣ Add technical indicators
@@ -52,7 +52,7 @@ def _process_symbol(symbol: str) -> Dict[str, object]:
         df = add_indicators(price_df)
     except Exception as exc:
         logger.exception("Failed to add indicators for %s", symbol)
-        return _empty_result(symbol, f"Indicator error: {exc}")
+        return _empty_result(symbol, f"Indicator error: {exc}", listed_on)
 
     # ------------------------------------------------------------------
     # 3️⃣ Risk filter
@@ -163,6 +163,7 @@ def _process_symbol(symbol: str) -> Dict[str, object]:
 
     return {
         "symbol": symbol,
+        "listed_on": listed_on,
         "setup_type": setup_type,
         "setup_valid": setup_valid,
         "risk_passed": risk_passed,
@@ -186,10 +187,11 @@ def _process_symbol(symbol: str) -> Dict[str, object]:
     }
 
 
-def _empty_result(symbol: str, reason: str) -> Dict[str, object]:
+def _empty_result(symbol: str, reason: str, listed_on: str = "NSE") -> Dict[str, object]:
     """Helper to create a minimal result row when processing fails."""
     return {
         "symbol": symbol,
+        "listed_on": listed_on,
         "setup_type": "none",
         "setup_valid": False,
         "risk_passed": False,
@@ -214,7 +216,7 @@ def _empty_result(symbol: str, reason: str) -> Dict[str, object]:
 
 
 def scan_symbols(
-    symbols: List[str],
+    symbols: Union[list[str], pd.DataFrame],
     limit: int = 10,
     max_symbols: Optional[int] = None,
     tradable_only: bool = True,
@@ -240,21 +242,45 @@ def scan_symbols(
         entry, stop_loss, target_1, target_2, risk_level, invalidation_rule,
         reason. Sorted by ``final_score`` descending.
     """
-    symbols_to_process = symbols[:max_symbols] if max_symbols else symbols
+    if isinstance(symbols, pd.DataFrame):
+        input_df = symbols.copy()
+        if "symbol" not in input_df.columns:
+            raise ValueError("symbols DataFrame must include a 'symbol' column")
+        if "listed_on" not in input_df.columns:
+            if "exchange" in input_df.columns:
+                input_df["listed_on"] = input_df["exchange"]
+            else:
+                input_df["listed_on"] = "NSE"
+        input_df = input_df[["symbol", "listed_on"]].dropna(subset=["symbol"])
+    else:
+        input_df = pd.DataFrame({"symbol": symbols, "listed_on": "NSE"})
+
+    if not input_df.empty:
+        input_df["symbol"] = input_df["symbol"].astype(str).str.strip().str.upper()
+        input_df["listed_on"] = input_df["listed_on"].astype(str).str.strip().str.upper()
+        input_df = (
+            input_df.groupby("symbol", as_index=False)["listed_on"]
+            .apply(lambda values: "/".join(sorted(set(values))))
+            .reset_index(drop=True)
+        )
+
+    symbols_to_process = input_df.head(max_symbols) if max_symbols else input_df
     logger.info(
         "Scanning %d symbols (original request: %d, cap=%s)",
         len(symbols_to_process),
-        len(symbols),
+        len(input_df),
         max_symbols,
     )
 
     rows = []
-    for sym in symbols_to_process:
+    for _, row in symbols_to_process.iterrows():
+        sym = row["symbol"]
+        listed_on = row["listed_on"]
         try:
-            rows.append(_process_symbol(sym))
+            rows.append(_process_symbol(sym, listed_on=listed_on))
         except Exception as exc:
             logger.exception("Unexpected error processing %s", sym)
-            rows.append(_empty_result(sym, f"Unhandled exception: {exc}"))
+            rows.append(_empty_result(sym, f"Unhandled exception: {exc}", listed_on=listed_on))
 
     result_df = pd.DataFrame(rows)
     if tradable_only and not result_df.empty:

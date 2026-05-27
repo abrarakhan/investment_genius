@@ -1,6 +1,6 @@
 # SwingSage NSE Stock Scanner
 
-Streamlit app and scoring pipeline for storing NSE/BSE listed universes locally and ranking NSE stocks for 5-10 day swing-trade candidates.
+Streamlit app and scoring pipeline for storing NSE/BSE listed universes locally and ranking combined NSE+BSE stocks for 5-10 day swing-trade candidates.
 
 ## Setup
 
@@ -21,9 +21,9 @@ Workflow:
 
 1. Refresh NSE Universe to download and store listed NSE equities.
 2. Refresh BSE Universe to download active BSE equities from BSE's public securities endpoint, or optionally provide a BSE scrip-master/bhavcopy CSV source.
-3. Run the NSE swing scan to finalise the top 10 candidates.
+3. Run the swing scan to finalise the top 20 candidates across NSE and BSE.
 
-The ranking combines technical trend, recent corporate announcements, and available fundamental metrics from yfinance. Entry, exit, target, stop loss, and 5-10 day window are shown in the output table.
+The ranking combines technical trend, recent corporate announcements, and available fundamental metrics from yfinance. Listed exchange, entry, exit, target, stop loss, and 5-10 day window are shown in the output table.
 
 ## ICICI Breeze Live Quotes
 

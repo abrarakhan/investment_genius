@@ -317,7 +317,7 @@ with st.sidebar:
 
 nse_count = count_stocks("NSE")
 bse_count = count_stocks("BSE")
-scan_target = "All NSE" if scan_limit == 0 else f"{scan_limit} NSE"
+scan_target = "All NSE+BSE" if scan_limit == 0 else f"{scan_limit} each"
 st.markdown(
     f"""
     <div class="market-grid">
@@ -331,11 +331,11 @@ st.markdown(
         </div>
         <div class="market-tile">
             <div class="market-label">Scan target</div>
-            <div class="market-value">{scan_target}</div>
+            <div class="market-value">{scan_target} / exch</div>
         </div>
         <div class="market-tile">
             <div class="market-label">Output</div>
-            <div class="market-value">Top 10</div>
+            <div class="market-value">Top 20</div>
         </div>
     </div>
     """,
@@ -349,42 +349,50 @@ with tab_screen:
     st.markdown(
         """
         <div class="section-note">
-        Ranks NSE stocks for a 5-10 trading day swing window using technical trend,
+        Ranks NSE and BSE stocks for a 5-10 trading day swing window using technical trend,
         recent corporate announcements, and available fundamental metrics.
         </div>
         """,
         unsafe_allow_html=True,
     )
-    if st.button("Scan NSE and Finalise Top 10", type="primary", use_container_width=True):
-        universe_df = load_stocks("NSE")
-        if universe_df.empty:
-            st.error("NSE universe is empty. Refresh NSE Universe first.")
+    if st.button("Scan NSE + BSE and Finalise Top 20", type="primary", use_container_width=True):
+        nse_universe_df = load_stocks("NSE")
+        bse_universe_df = load_stocks("BSE")
+        if nse_universe_df.empty and bse_universe_df.empty:
+            st.error("NSE and BSE universes are empty. Refresh the exchange universes first.")
         else:
-            symbols = universe_df["symbol"].dropna().astype(str).tolist()
             max_symbols = None if scan_limit == 0 else int(scan_limit)
-            with st.spinner("Scanning NSE universe. Full-market scans can take a while..."):
-                results_df = scan_symbols(symbols, limit=50, max_symbols=max_symbols, tradable_only=True)
+            nse_scan_df = nse_universe_df.head(max_symbols).copy() if max_symbols else nse_universe_df.copy()
+            bse_scan_df = bse_universe_df.head(max_symbols).copy() if max_symbols else bse_universe_df.copy()
+            universe_df = pd.concat([nse_scan_df, bse_scan_df], ignore_index=True)
+            scan_input_df = universe_df[["symbol", "exchange"]].rename(columns={"exchange": "listed_on"})
+            total_available = len(nse_universe_df) + len(bse_universe_df)
+            processed_symbols = len(scan_input_df)
+            max_symbols = None if scan_limit == 0 else int(scan_limit)
+            with st.spinner("Scanning NSE and BSE universe. Full-market scans can take a while..."):
+                results_df = scan_symbols(scan_input_df, limit=100, tradable_only=True)
 
             if "avg_volume20" in results_df.columns:
                 results_df = results_df[results_df["avg_volume20"].fillna(0) >= min_avg_volume]
-            top10_df = results_df.head(10).copy()
+            top20_df = results_df.head(20).copy()
 
             save_scan_batch(
-                "nse_swing_top10",
-                "NSE",
-                requested_symbols=len(symbols),
-                processed_symbols=len(symbols) if max_symbols is None else min(max_symbols, len(symbols)),
+                "nse_bse_swing_top20",
+                "NSE+BSE",
+                requested_symbols=total_available,
+                processed_symbols=processed_symbols,
                 notes="5-10 day swing scan",
             )
-            if not top10_df.empty:
-                save_scan_results(top10_df, "nse_swing_top10")
+            if not top20_df.empty:
+                save_scan_results(top20_df, "nse_bse_swing_top20")
 
-            if top10_df.empty:
+            if top20_df.empty:
                 st.warning("No tradable candidates passed the setup, risk, and liquidity filters.")
             else:
                 display_cols = [
                     "rank",
                     "symbol",
+                    "listed_on",
                     "setup_type",
                     "final_score",
                     "fundamental_score",
@@ -399,15 +407,15 @@ with tab_screen:
                     "swing_window",
                     "reason",
                 ]
-                st.success("Top 10 swing candidates finalised.")
-                render_dark_table(top10_df[display_cols])
+                st.success("Top 20 swing candidates finalised.")
+                render_dark_table(top20_df[display_cols])
 
-                selected_symbol = st.selectbox("Inspect candidate chart", options=list(top10_df["symbol"]))
+                selected_symbol = st.selectbox("Inspect candidate chart", options=list(top20_df["symbol"]))
                 price_df = get_price_history(selected_symbol)
                 if not price_df.empty:
                     st.line_chart(price_df.set_index("date")["close"], height=280)
 
-    st.subheader("Latest Saved Top 10")
+    st.subheader("Latest Saved Top 20")
     latest_df = load_latest_scan()
     if latest_df is None or latest_df.empty:
         st.caption("No saved scan yet.")

@@ -56,6 +56,7 @@ def init_db() -> None:
                 scan_name TEXT NOT NULL,
                 scan_time TEXT NOT NULL,
                 symbol TEXT,
+                listed_on TEXT,
                 setup_type TEXT,
                 final_score REAL,
                 entry REAL,
@@ -79,6 +80,7 @@ def init_db() -> None:
         }
         for col_name, col_type in {
             "exit": "REAL",
+            "listed_on": "TEXT",
             "latest_close": "REAL",
             "avg_volume20": "REAL",
             "technical_score": "REAL",
@@ -314,6 +316,7 @@ def save_scan_results(df: pd.DataFrame, scan_name: str) -> None:
         # Ensure the DataFrame has the expected columns; missing columns are filled with None
         expected_cols = [
             "symbol",
+            "listed_on",
             "setup_type",
             "final_score",
             "entry",
@@ -340,6 +343,7 @@ def save_scan_results(df: pd.DataFrame, scan_name: str) -> None:
                     scan_name,
                     now_iso,
                     row.get("symbol"),
+                    row.get("listed_on"),
                     row.get("setup_type"),
                     float(row.get("final_score")) if pd.notnull(row.get("final_score")) else None,
                     float(row.get("entry")) if pd.notnull(row.get("entry")) else None,
@@ -360,11 +364,11 @@ def save_scan_results(df: pd.DataFrame, scan_name: str) -> None:
         conn.executemany(
             """
             INSERT INTO scan_results (
-                scan_name, scan_time, symbol, setup_type, final_score,
+                scan_name, scan_time, symbol, listed_on, setup_type, final_score,
                 entry, stop_loss, target_1, target_2, exit, latest_close,
                 avg_volume20, technical_score, document_score, fundamental_score,
                 swing_window, risk_level, reason
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             records,
         )
@@ -398,7 +402,7 @@ def load_latest_scan() -> Optional[pd.DataFrame]:
         df = pd.read_sql_query(
             """
             SELECT
-                symbol, setup_type, final_score, technical_score, document_score,
+                symbol, listed_on, setup_type, final_score, technical_score, document_score,
                 fundamental_score, latest_close, avg_volume20, entry, exit,
                 stop_loss, target_1, target_2, swing_window, risk_level, reason
             FROM scan_results
