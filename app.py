@@ -153,6 +153,65 @@ st.markdown(
         border-color: var(--line) !important;
         color: var(--text) !important;
     }
+    div[data-testid="stSegmentedControl"] button,
+    button[data-testid="stBaseButton-segmented_control"],
+    div[data-testid="stNumberInput"] button,
+    button[data-testid^="stNumberInput"],
+    div[data-testid="stSelectbox"] div[data-baseweb="select"] {
+        background: #0b121d !important;
+        color: var(--text) !important;
+        border-color: #334761 !important;
+    }
+    div[data-testid="stSegmentedControl"] button[aria-pressed="true"],
+    div[data-testid="stSegmentedControl"] button[aria-checked="true"],
+    button[data-testid="stBaseButton-segmented_control"]:focus,
+    button[data-testid="stBaseButton-segmented_control"]:active {
+        background: #16304b !important;
+        color: #ffffff !important;
+        border-color: var(--blue) !important;
+    }
+    div[data-baseweb="popover"],
+    div[data-baseweb="menu"] {
+        background: #0b121d !important;
+        color: var(--text) !important;
+    }
+    .sidebar-brand {
+        display: flex;
+        align-items: center;
+        gap: 0.7rem;
+        padding: 0.2rem 0 0.35rem;
+    }
+    .sidebar-logo {
+        display: inline-flex;
+        width: 2.35rem;
+        height: 2.35rem;
+        align-items: center;
+        justify-content: center;
+        border-radius: 6px;
+        background: linear-gradient(135deg, #1e7f5d, #245d94);
+        border: 1px solid #3b6c8e;
+        color: #ffffff;
+        font-weight: 900;
+        letter-spacing: 0;
+    }
+    .sidebar-brand-title {
+        color: var(--text);
+        font-size: 1.1rem;
+        font-weight: 800;
+        line-height: 1.1;
+    }
+    .sidebar-brand-subtitle {
+        color: var(--muted);
+        font-size: 0.74rem;
+        margin-top: 0.1rem;
+    }
+    .live-trade-card {
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: linear-gradient(180deg, rgba(17, 26, 41, 0.96), rgba(10, 16, 26, 0.96));
+        padding: 0.8rem;
+        margin-top: 1rem;
+    }
     .terminal-header {
         display: flex;
         justify-content: space-between;
@@ -391,7 +450,7 @@ def show_help_dialog() -> None:
         #### Key terms
         - **Universe** is the local database of NSE and BSE listed stocks that the scanner can analyze.
         - **BSE CSV source** is optional. Leave it blank to use the default BSE source, or provide your own BSE scrip-master/bhavcopy CSV source.
-        - **Live symbols** is a small comma-separated watchlist for the Live Quotes tab only, for example `RELIANCE,TCS,INFY`.
+        - **Live Trade Launcher** uses an exchange combo box plus stock selector to fetch a live ICICI quote for one symbol.
         - **Listed on** shows whether a stock came from NSE, BSE, or both.
         - **Sector** comes from the exchange universe data when available. Stocks without sector metadata appear as `Unclassified`.
 
@@ -413,7 +472,7 @@ with header:
         st.markdown(
             """
             <div>
-                <div class="terminal-title">SwingSage Terminal</div>
+                <div class="terminal-title">SwingSage Scanner</div>
                 <div class="terminal-subtitle">NSE/BSE universe storage, document-aware fundamentals, and 5-10 day swing candidates</div>
             </div>
             """,
@@ -658,6 +717,49 @@ def render_india_market_dashboard(nse_count: int, bse_count: int) -> None:
         )
 
 
+@st.cache_data(ttl=300)
+def load_symbol_options(exchange: str) -> list[str]:
+    stocks_df = load_stocks(exchange)
+    if stocks_df.empty:
+        return []
+    return stocks_df["symbol"].dropna().astype(str).sort_values().unique().tolist()
+
+
+def render_live_trade_launcher(key_prefix: str, default_symbol: str = "RELIANCE") -> None:
+    """Render exchange + stock controls for quote/trade initiation."""
+    st.markdown('<div class="live-trade-card">', unsafe_allow_html=True)
+    st.markdown("#### Live Trade Launcher")
+    exchange_col, symbol_col, action_col = st.columns([0.8, 1.7, 1], vertical_alignment="bottom")
+    with exchange_col:
+        exchange = st.selectbox("Exchange", options=["NSE", "BSE"], key=f"{key_prefix}_exchange")
+    symbol_options = load_symbol_options(exchange)
+    if default_symbol not in symbol_options and symbol_options:
+        default_symbol = symbol_options[0]
+    with symbol_col:
+        selected_symbol = st.selectbox(
+            "Stock name",
+            options=symbol_options or [default_symbol],
+            index=(symbol_options.index(default_symbol) if default_symbol in symbol_options else 0),
+            key=f"{key_prefix}_symbol",
+        )
+    with action_col:
+        fetch_quote = st.button("Fetch Live Quote", key=f"{key_prefix}_quote", use_container_width=True)
+
+    if fetch_quote:
+        if not icici_credentials_available():
+            st.info(f"Set {', '.join(get_missing_icici_credentials())} to enable ICICI Breeze live quotes.")
+        else:
+            with st.spinner(f"Fetching {exchange} live quote for {selected_symbol}..."):
+                try:
+                    quote_df = get_live_quotes([selected_symbol])
+                    if not quote_df.empty:
+                        quote_df.insert(0, "exchange", exchange)
+                    render_dark_table(quote_df)
+                except Exception as exc:
+                    st.error(f"Failed to fetch live quote: {exc}")
+    st.markdown("</div>", unsafe_allow_html=True)
+
+
 def run_swing_scan(
     universe_df: pd.DataFrame,
     result_count: int,
@@ -692,8 +794,18 @@ def run_swing_scan(
 
 
 with st.sidebar:
-    st.markdown("### Workspace")
-    st.caption("Universe, live quotes, and scan criteria")
+    st.markdown(
+        """
+        <div class="sidebar-brand">
+            <div class="sidebar-logo">SS</div>
+            <div>
+                <div class="sidebar-brand-title">SwingSage Scanner</div>
+                <div class="sidebar-brand-subtitle">India swing research</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
     st.divider()
     st.header("Universe")
     bse_source = st.text_input(
@@ -715,8 +827,6 @@ with st.sidebar:
         step=5,
     )
     min_avg_volume = st.number_input("20D avg volume floor", min_value=0, value=100_000, step=10_000)
-    st.header("Live")
-    live_symbols_input = st.text_input("Live symbols", value="RELIANCE,TCS,INFY")
 
 nse_count = count_stocks("NSE")
 bse_count = count_stocks("BSE")
@@ -834,8 +944,12 @@ with tab_screen:
     latest_df = load_latest_scan()
     if latest_df is None or latest_df.empty:
         st.caption("No saved scan yet.")
+        default_live_symbol = "RELIANCE"
     else:
         render_dark_table(latest_df)
+        default_live_symbol = str(latest_df.iloc[0]["symbol"]) if "symbol" in latest_df.columns else "RELIANCE"
+
+    render_live_trade_launcher("screen_live_trade", default_live_symbol)
 
 with tab_sectors:
     st.subheader("Sector Screener")
@@ -966,15 +1080,6 @@ with tab_universe:
 
 with tab_live:
     st.subheader("ICICI Live Market Updates")
-    live_symbols = [item.strip().upper() for item in live_symbols_input.split(",") if item.strip()]
-    if not icici_credentials_available():
-        st.info(f"Set {', '.join(get_missing_icici_credentials())} to enable ICICI Breeze live quotes.")
-    elif st.button("Refresh Live Quotes", use_container_width=True):
-        with st.spinner("Fetching live quotes from ICICI Breeze..."):
-            try:
-                quotes_df = get_live_quotes(live_symbols)
-                render_dark_table(quotes_df)
-            except Exception as exc:
-                st.error(f"Failed to fetch ICICI live quotes: {exc}")
+    render_live_trade_launcher("live_tab_trade", "RELIANCE")
 
 st.caption("Research tool only. Validate data, liquidity, and risk before trading.")
