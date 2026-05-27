@@ -93,11 +93,23 @@ def _normalise_nse(raw: pd.DataFrame) -> pd.DataFrame:
         raise ValueError(f"NSE file missing required columns: {sorted(missing)}")
 
     series = raw[" SERIES"] if " SERIES" in raw.columns else raw.get("SERIES")
+    columns = {col.strip().lower().replace(" ", "_"): col for col in raw.columns}
+
+    def pick(*names: str):
+        for name in names:
+            if name in columns:
+                return raw[columns[name]]
+        return None
+
+    sector = pick("sector", "macro", "basic_industry")
+    industry = pick("industry", "industry_name", "basic_industry")
     df = pd.DataFrame(
         {
             "symbol": raw["SYMBOL"].astype(str).str.strip().str.upper(),
             "company_name": raw["NAME OF COMPANY"].astype(str).str.strip(),
             "isin": raw[" ISIN NUMBER"].astype(str).str.strip() if " ISIN NUMBER" in raw.columns else None,
+            "sector": sector.astype(str).str.strip() if sector is not None else None,
+            "industry": industry.astype(str).str.strip() if industry is not None else None,
             "series": series.astype(str).str.strip() if series is not None else None,
             "scrip_code": None,
         }
@@ -121,6 +133,8 @@ def _normalise_bse(raw: pd.DataFrame) -> pd.DataFrame:
     scrip_code = pick("scrip_code", "scrip_cd", "sc_code", "security_code")
     isin = pick("isin", "isin_code", "isin_number")
     series = pick("security_type_flag", "sc_type", "group_name", "group")
+    sector = pick("sector", "sector_name", "industry", "industry_name")
+    industry = pick("industry", "industry_name", "igroup_name", "i_group_name")
 
     if symbol is None and scrip_code is None:
         raise ValueError("BSE file must include a symbol/security id or scrip code column")
@@ -135,6 +149,8 @@ def _normalise_bse(raw: pd.DataFrame) -> pd.DataFrame:
             "symbol": symbol.astype(str).str.strip().str.upper(),
             "company_name": company.astype(str).str.strip(),
             "isin": isin.astype(str).str.strip() if isin is not None else None,
+            "sector": sector.astype(str).str.strip() if sector is not None else None,
+            "industry": industry.astype(str).str.strip() if industry is not None else None,
             "series": series.astype(str).str.strip() if series is not None else None,
             "scrip_code": scrip_code.astype(str).str.strip() if scrip_code is not None else None,
         }

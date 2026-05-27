@@ -98,6 +98,8 @@ def init_db() -> None:
                 symbol TEXT NOT NULL,
                 company_name TEXT,
                 isin TEXT,
+                sector TEXT,
+                industry TEXT,
                 series TEXT,
                 scrip_code TEXT,
                 source TEXT,
@@ -106,6 +108,12 @@ def init_db() -> None:
             )
             """
         )
+        stock_cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(stocks)").fetchall()
+        }
+        for col_name in ("sector", "industry"):
+            if col_name not in stock_cols:
+                conn.execute(f"ALTER TABLE stocks ADD COLUMN {col_name} TEXT")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS corporate_documents (
@@ -159,6 +167,8 @@ def upsert_stocks(df: pd.DataFrame, exchange: str, source: str) -> int:
                 symbol,
                 row.get("company_name"),
                 row.get("isin"),
+                row.get("sector"),
+                row.get("industry"),
                 row.get("series"),
                 row.get("scrip_code"),
                 source,
@@ -171,11 +181,13 @@ def upsert_stocks(df: pd.DataFrame, exchange: str, source: str) -> int:
         conn.executemany(
             """
             INSERT INTO stocks (
-                exchange, symbol, company_name, isin, series, scrip_code, source, updated_at
-            ) VALUES (?,?,?,?,?,?,?,?)
+                exchange, symbol, company_name, isin, sector, industry, series, scrip_code, source, updated_at
+            ) VALUES (?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(exchange, symbol) DO UPDATE SET
                 company_name=excluded.company_name,
                 isin=excluded.isin,
+                sector=excluded.sector,
+                industry=excluded.industry,
                 series=excluded.series,
                 scrip_code=excluded.scrip_code,
                 source=excluded.source,
@@ -195,7 +207,7 @@ def load_stocks(exchange: str = "NSE", limit: Optional[int] = None) -> pd.DataFr
     conn = sqlite3.connect(DB_PATH)
     try:
         query = """
-            SELECT exchange, symbol, company_name, isin, series, scrip_code, updated_at
+            SELECT exchange, symbol, company_name, isin, sector, industry, series, scrip_code, updated_at
             FROM stocks
             WHERE exchange = ?
             ORDER BY symbol
@@ -205,6 +217,61 @@ def load_stocks(exchange: str = "NSE", limit: Optional[int] = None) -> pd.DataFr
             query += " LIMIT ?"
             params.append(limit)
         return pd.read_sql_query(query, conn, params=params)
+    finally:
+        conn.close()
+
+
+def load_sectors(exchange: Optional[str] = None) -> pd.DataFrame:
+    """Return sector summary counts from the local stock universe."""
+    init_db()
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        where = ""
+        params: list[object] = []
+        if exchange:
+            where = "WHERE exchange = ?"
+            params.append(exchange.upper())
+        return pd.read_sql_query(
+            f"""
+            SELECT
+                COALESCE(NULLIF(sector, ''), NULLIF(industry, ''), 'Unclassified') AS sector,
+                COUNT(*) AS stock_count,
+                GROUP_CONCAT(DISTINCT exchange) AS exchanges
+            FROM stocks
+            {where}
+            GROUP BY COALESCE(NULLIF(sector, ''), NULLIF(industry, ''), 'Unclassified')
+            ORDER BY sector
+            """,
+            conn,
+            params=params,
+        )
+    finally:
+        conn.close()
+
+
+def load_stocks_by_sector(sector: str, exchange: Optional[str] = None) -> pd.DataFrame:
+    """Load stored stocks for a sector label."""
+    init_db()
+    sector_label = sector.strip() or "Unclassified"
+    params: list[object] = [sector_label]
+    exchange_clause = ""
+    if exchange:
+        exchange_clause = "AND exchange = ?"
+        params.append(exchange.upper())
+
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        return pd.read_sql_query(
+            f"""
+            SELECT exchange, symbol, company_name, isin, sector, industry, series, scrip_code, updated_at
+            FROM stocks
+            WHERE COALESCE(NULLIF(sector, ''), NULLIF(industry, ''), 'Unclassified') = ?
+            {exchange_clause}
+            ORDER BY symbol
+            """,
+            conn,
+            params=params,
+        )
     finally:
         conn.close()
 

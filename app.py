@@ -8,7 +8,9 @@ import streamlit as st
 from src.data.database import (
     count_stocks,
     load_latest_scan,
+    load_sectors,
     load_stocks,
+    load_stocks_by_sector,
     save_scan_batch,
     save_scan_results,
 )
@@ -296,12 +298,14 @@ def show_help_dialog() -> None:
         - Set **Candidate count** to the number of final ideas you want, such as `20`, `40`, or `100`.
         - Set **20D avg volume floor** to remove illiquid stocks from the final list.
         - Click **Scan NSE + BSE** in the Screen tab and review the ranked candidates.
+        - Open **Sectors** to choose one sector and scan only stocks from that sector.
 
         #### Key terms
         - **Universe** is the local database of NSE and BSE listed stocks that the scanner can analyze.
         - **BSE CSV source** is optional. Leave it blank to use the default BSE source, or provide your own BSE scrip-master/bhavcopy CSV source.
         - **Live symbols** is a small comma-separated watchlist for the Live Quotes tab only, for example `RELIANCE,TCS,INFY`.
         - **Listed on** shows whether a stock came from NSE, BSE, or both.
+        - **Sector** comes from the exchange universe data when available. Stocks without sector metadata appear as `Unclassified`.
 
         #### Reading the result table
         - **Final score** combines technical, document, and fundamental scores.
@@ -354,6 +358,40 @@ def render_dark_table(df: pd.DataFrame) -> None:
         f'<div class="table-wrap">{display_df.to_html(index=False, escape=True, classes="dark-table")}</div>',
         unsafe_allow_html=True,
     )
+
+
+def run_swing_scan(
+    universe_df: pd.DataFrame,
+    result_count: int,
+    scan_limit: int,
+    min_avg_volume: int,
+) -> tuple[pd.DataFrame, int]:
+    """Run the shared NSE/BSE swing scan workflow for any stock subset."""
+    if universe_df.empty:
+        return pd.DataFrame(), 0
+
+    max_symbols = None if scan_limit == 0 else int(scan_limit)
+    scan_depth = None if max_symbols is None else max(max_symbols * 8, int(result_count) * 4)
+    scan_df = universe_df.head(scan_depth).copy() if scan_depth else universe_df.copy()
+    if "exchange" in scan_df.columns:
+        scan_df["_scan_order"] = scan_df.groupby("exchange").cumcount()
+        scan_df = scan_df.sort_values(["_scan_order", "exchange"]).drop(columns=["_scan_order"])
+
+    scan_input_df = scan_df[["symbol", "exchange"]].rename(columns={"exchange": "listed_on"})
+    candidate_pool_size = max(100, int(result_count) * 4)
+    scanner_batch_size = None if max_symbols is None else max_symbols * max(1, scan_df["exchange"].nunique())
+    results_df = scan_symbols(
+        scan_input_df,
+        limit=candidate_pool_size,
+        max_symbols=scanner_batch_size,
+        tradable_only=True,
+        min_results=candidate_pool_size,
+    )
+
+    if "avg_volume20" in results_df.columns:
+        results_df = results_df[results_df["avg_volume20"].fillna(0) >= min_avg_volume]
+    return results_df.head(int(result_count)).copy(), len(scan_df)
+
 
 with st.sidebar:
     st.markdown("### Workspace")
@@ -409,7 +447,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-tab_screen, tab_universe, tab_live = st.tabs(["Screen", "Universe", "Live Quotes"])
+tab_screen, tab_sectors, tab_universe, tab_live = st.tabs(["Screen", "Sectors", "Universe", "Live Quotes"])
 
 with tab_screen:
     st.subheader("Swing Screener")
@@ -428,34 +466,15 @@ with tab_screen:
         if nse_universe_df.empty and bse_universe_df.empty:
             st.error("NSE and BSE universes are empty. Refresh the exchange universes first.")
         else:
-            max_symbols = None if scan_limit == 0 else int(scan_limit)
-            scan_depth = None if max_symbols is None else max(max_symbols * 8, int(result_count) * 4)
-            nse_scan_df = nse_universe_df.head(scan_depth).copy() if scan_depth else nse_universe_df.copy()
-            bse_scan_df = bse_universe_df.head(scan_depth).copy() if scan_depth else bse_universe_df.copy()
-            nse_scan_df["_scan_order"] = range(len(nse_scan_df))
-            bse_scan_df["_scan_order"] = range(len(bse_scan_df))
-            universe_df = (
-                pd.concat([nse_scan_df, bse_scan_df], ignore_index=True)
-                .sort_values(["_scan_order", "exchange"])
-                .drop(columns=["_scan_order"])
-            )
-            scan_input_df = universe_df[["symbol", "exchange"]].rename(columns={"exchange": "listed_on"})
+            universe_df = pd.concat([nse_universe_df, bse_universe_df], ignore_index=True)
             total_available = len(nse_universe_df) + len(bse_universe_df)
-            processed_symbols = len(scan_input_df)
-            candidate_pool_size = max(100, int(result_count) * 4)
-            scanner_batch_size = None if max_symbols is None else max_symbols * 2
             with st.spinner("Scanning NSE and BSE universe. Full-market scans can take a while..."):
-                results_df = scan_symbols(
-                    scan_input_df,
-                    limit=candidate_pool_size,
-                    max_symbols=scanner_batch_size,
-                    tradable_only=True,
-                    min_results=candidate_pool_size,
+                final_df, processed_symbols = run_swing_scan(
+                    universe_df,
+                    result_count=int(result_count),
+                    scan_limit=int(scan_limit),
+                    min_avg_volume=int(min_avg_volume),
                 )
-
-            if "avg_volume20" in results_df.columns:
-                results_df = results_df[results_df["avg_volume20"].fillna(0) >= min_avg_volume]
-            final_df = results_df.head(int(result_count)).copy()
 
             save_scan_batch(
                 f"nse_bse_swing_top{int(result_count)}",
@@ -490,7 +509,7 @@ with tab_screen:
                 ]
                 if len(final_df) < int(result_count):
                     st.warning(
-                        f"Found {len(final_df)} candidates after scanning {processed_symbols} rows. "
+                        f"Found {len(final_df)} candidates after scanning {processed_symbols} stocks. "
                         "Increase Scan cap or lower filters to search deeper."
                     )
                 else:
@@ -508,6 +527,90 @@ with tab_screen:
         st.caption("No saved scan yet.")
     else:
         render_dark_table(latest_df)
+
+with tab_sectors:
+    st.subheader("Sector Screener")
+    st.markdown(
+        """
+        <div class="section-note">
+        Select a sector from the stored NSE/BSE universe, then run the same swing-trade eligibility scan used on the main Screen tab.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    sector_exchange = st.radio("Sector universe", options=["All", "NSE", "BSE"], horizontal=True)
+    sector_exchange_filter = None if sector_exchange == "All" else sector_exchange
+    sectors_df = load_sectors(sector_exchange_filter)
+    if sectors_df.empty:
+        st.warning("No sectors found yet. Refresh the NSE and BSE universes first.")
+    else:
+        sector_options = sectors_df["sector"].tolist()
+        selected_sector = st.pills(
+            "Select sector",
+            options=sector_options,
+            default=sector_options[0],
+            selection_mode="single",
+        )
+        sector_summary_cols = ["sector", "stock_count", "exchanges"]
+        render_dark_table(sectors_df[sector_summary_cols])
+
+        if selected_sector:
+            sector_stocks_df = load_stocks_by_sector(selected_sector, sector_exchange_filter)
+            st.markdown(f"#### {selected_sector} Stocks")
+            if sector_stocks_df.empty:
+                st.caption("No stocks stored for this sector.")
+            else:
+                render_dark_table(
+                    sector_stocks_df[
+                        ["exchange", "symbol", "company_name", "sector", "industry", "series", "scrip_code"]
+                    ].head(80)
+                )
+                if st.button(
+                    f"Scan {selected_sector} for Top {int(result_count)}",
+                    type="primary",
+                    use_container_width=True,
+                ):
+                    with st.spinner(f"Scanning {selected_sector} stocks for swing-trade setups..."):
+                        sector_final_df, processed_symbols = run_swing_scan(
+                            sector_stocks_df,
+                            result_count=int(result_count),
+                            scan_limit=int(scan_limit),
+                            min_avg_volume=int(min_avg_volume),
+                        )
+                    scan_name = f"sector_{selected_sector.lower().replace(' ', '_')}_top{int(result_count)}"
+                    save_scan_batch(
+                        scan_name,
+                        sector_exchange if sector_exchange != "All" else "NSE+BSE",
+                        requested_symbols=len(sector_stocks_df),
+                        processed_symbols=processed_symbols,
+                        notes=f"Sector swing scan: {selected_sector}",
+                    )
+                    if not sector_final_df.empty:
+                        save_scan_results(sector_final_df, scan_name)
+
+                    if sector_final_df.empty:
+                        st.warning("No stocks in this sector passed the setup, risk, and liquidity filters.")
+                    else:
+                        display_cols = [
+                            "rank",
+                            "symbol",
+                            "listed_on",
+                            "setup_type",
+                            "final_score",
+                            "fundamental_score",
+                            "technical_score",
+                            "document_score",
+                            "latest_close",
+                            "entry",
+                            "exit",
+                            "stop_loss",
+                            "target_2",
+                            "risk_level",
+                            "swing_window",
+                            "reason",
+                        ]
+                        st.success(f"Found {len(sector_final_df)} swing candidates in {selected_sector}.")
+                        render_dark_table(sector_final_df[display_cols])
 
 with tab_universe:
     st.subheader("Exchange Universe")

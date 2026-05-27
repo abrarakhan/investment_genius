@@ -73,3 +73,46 @@ def test_backfill_scan_result_listings_updates_existing_rows(tmp_path, monkeypat
 
     assert updated == 1
     assert result.iloc[0]["listed_on"] == "NSE"
+
+
+def test_load_sectors_and_sector_stocks(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "scanner.db"))
+    database.upsert_stocks(
+        pd.DataFrame(
+            {
+                "symbol": ["BANKA", "TECHA", "MISC"],
+                "company_name": ["Bank A", "Tech A", "Misc Ltd"],
+                "isin": ["INEBANK", "INETECH", "INEMISC"],
+                "sector": ["Financial Services", "Information Technology", None],
+                "industry": ["Banks", "Software", None],
+                "series": ["EQ", "EQ", "EQ"],
+                "scrip_code": [None, None, None],
+            }
+        ),
+        exchange="NSE",
+        source="test",
+    )
+    database.upsert_stocks(
+        pd.DataFrame(
+            {
+                "symbol": ["BANKB"],
+                "company_name": ["Bank B"],
+                "isin": ["INEBANKB"],
+                "sector": ["Financial Services"],
+                "industry": ["Banks"],
+                "series": ["A"],
+                "scrip_code": ["500001"],
+            }
+        ),
+        exchange="BSE",
+        source="test",
+    )
+
+    sectors = database.load_sectors()
+    sector_counts = dict(zip(sectors["sector"], sectors["stock_count"]))
+    financial_stocks = database.load_stocks_by_sector("Financial Services")
+
+    assert sector_counts["Financial Services"] == 2
+    assert sector_counts["Information Technology"] == 1
+    assert sector_counts["Unclassified"] == 1
+    assert financial_stocks["symbol"].tolist() == ["BANKA", "BANKB"]

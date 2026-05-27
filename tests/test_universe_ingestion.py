@@ -10,6 +10,7 @@ def test_normalise_nse_filters_eq_and_maps_columns():
             "NAME OF COMPANY": ["ABC Ltd", "Preference Ltd"],
             " SERIES": ["EQ", "BE"],
             " ISIN NUMBER": ["INE000A01000", "INE000B01000"],
+            "Industry": ["Software", "Finance"],
         }
     )
 
@@ -18,6 +19,7 @@ def test_normalise_nse_filters_eq_and_maps_columns():
     assert result["symbol"].tolist() == ["ABC"]
     assert result.iloc[0]["company_name"] == "ABC Ltd"
     assert result.iloc[0]["isin"] == "INE000A01000"
+    assert result.iloc[0]["industry"] == "Software"
 
 
 def test_normalise_bse_accepts_scrip_master_shape():
@@ -28,6 +30,7 @@ def test_normalise_bse_accepts_scrip_master_shape():
             "Scrip Name": ["Reliance Industries"],
             "ISIN CODE": ["INE002A01018"],
             "Security Type Flag": ["EQ"],
+            "Industry": ["Refineries"],
         }
     )
 
@@ -35,6 +38,7 @@ def test_normalise_bse_accepts_scrip_master_shape():
 
     assert result.iloc[0]["symbol"] == "RELIANCE"
     assert result.iloc[0]["scrip_code"] == "500325"
+    assert result.iloc[0]["sector"] == "Refineries"
 
 
 def test_normalise_bse_accepts_public_api_shape():
@@ -45,6 +49,7 @@ def test_normalise_bse_accepts_public_api_shape():
             "ISIN_NUMBER": ["INE002A01018"],
             "scrip_id": ["RELIANCE"],
             "GROUP": ["A"],
+            "Industry": ["Oil & Gas"],
         }
     )
 
@@ -53,3 +58,4 @@ def test_normalise_bse_accepts_public_api_shape():
     assert result.iloc[0]["symbol"] == "RELIANCE"
     assert result.iloc[0]["company_name"] == "Reliance Industries Ltd"
     assert result.iloc[0]["isin"] == "INE002A01018"
+    assert result.iloc[0]["industry"] == "Oil & Gas"
