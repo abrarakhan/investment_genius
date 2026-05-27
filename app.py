@@ -522,6 +522,49 @@ def render_dark_table(df: pd.DataFrame) -> None:
     )
 
 
+def format_reason(value: object) -> str:
+    """Format stored scanner reasons for display."""
+    if isinstance(value, list):
+        return "\n".join(f"- {item}" for item in value)
+    if pd.isna(value):
+        return "No reason stored for this candidate."
+    text = str(value).strip()
+    return text or "No reason stored for this candidate."
+
+
+def render_top_swing_candidates(df: pd.DataFrame) -> str:
+    """Render latest candidates without reason column and show selected reason."""
+    display_df = df.copy().reset_index(drop=True)
+    if "reason" not in display_df.columns:
+        display_df["reason"] = ""
+
+    radio_options = list(display_df.index)
+
+    def option_label(index: int) -> str:
+        row = display_df.loc[index]
+        symbol = row.get("symbol", "Unknown")
+        listed_on = row.get("listed_on", "-")
+        final_score = row.get("final_score", "-")
+        return f"{symbol} | {listed_on} | score {final_score}"
+
+    selected_index = st.radio(
+        "Select stock to view reason",
+        options=radio_options,
+        format_func=option_label,
+        horizontal=False,
+        key="top_swing_candidate_reason",
+    )
+    table_df = display_df.drop(columns=["reason"], errors="ignore")
+    render_dark_table(table_df)
+
+    selected_row = display_df.loc[selected_index]
+    selected_symbol = str(selected_row.get("symbol", "Selected stock"))
+    st.markdown("#### Reason")
+    st.markdown(f"**{selected_symbol}**")
+    st.markdown(format_reason(selected_row.get("reason")))
+    return selected_symbol
+
+
 def _format_number(value: object) -> str:
     if pd.isna(value):
         return "-"
@@ -955,14 +998,13 @@ with tab_screen:
                 if not price_df.empty:
                     st.line_chart(price_df.set_index("date")["close"], height=280)
 
-    st.subheader("Latest Saved Candidates")
+    st.subheader("Top Swing candidates")
     latest_df = load_latest_scan()
     if latest_df is None or latest_df.empty:
         st.caption("No saved scan yet.")
         default_live_symbol = "RELIANCE"
     else:
-        render_dark_table(latest_df)
-        default_live_symbol = str(latest_df.iloc[0]["symbol"]) if "symbol" in latest_df.columns else "RELIANCE"
+        default_live_symbol = render_top_swing_candidates(latest_df)
 
     render_live_trade_launcher("screen_live_trade", default_live_symbol)
 
