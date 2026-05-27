@@ -223,6 +223,68 @@ def count_stocks(exchange: Optional[str] = None) -> int:
         conn.close()
 
 
+def get_listed_on_map(symbols: list[str]) -> dict[str, str]:
+    """Return exchange listing labels for symbols from the local stock universe."""
+    clean_symbols = sorted({str(symbol).strip().upper() for symbol in symbols if str(symbol).strip()})
+    if not clean_symbols:
+        return {}
+
+    init_db()
+    placeholders = ",".join("?" for _ in clean_symbols)
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        rows = conn.execute(
+            f"""
+            SELECT symbol, exchange
+            FROM stocks
+            WHERE symbol IN ({placeholders})
+            ORDER BY exchange
+            """,
+            clean_symbols,
+        ).fetchall()
+    finally:
+        conn.close()
+
+    listings: dict[str, list[str]] = {}
+    for symbol, exchange in rows:
+        listings.setdefault(symbol, []).append(exchange)
+    return {
+        symbol: "/".join(sorted(set(exchanges)))
+        for symbol, exchanges in listings.items()
+    }
+
+
+def backfill_scan_result_listings() -> int:
+    """Backfill missing scan_results.listed_on from stored exchange universe."""
+    init_db()
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        rows = conn.execute(
+            """
+            SELECT DISTINCT symbol
+            FROM scan_results
+            WHERE listed_on IS NULL OR listed_on = ''
+            """
+        ).fetchall()
+        symbols = [row[0] for row in rows]
+        listing_map = get_listed_on_map(symbols)
+        updated = 0
+        for symbol, listed_on in listing_map.items():
+            cur = conn.execute(
+                """
+                UPDATE scan_results
+                SET listed_on = ?
+                WHERE symbol = ? AND (listed_on IS NULL OR listed_on = '')
+                """,
+                (listed_on, symbol),
+            )
+            updated += cur.rowcount
+        conn.commit()
+        return updated
+    finally:
+        conn.close()
+
+
 def save_corporate_documents(symbol: str, documents: list[dict], exchange: str = "NSE") -> int:
     """Persist fetched corporate documents/announcements."""
     if not documents:
@@ -309,6 +371,14 @@ def save_scan_results(df: pd.DataFrame, scan_name: str) -> None:
         return
 
     df = df.copy()
+    if "listed_on" not in df.columns or df["listed_on"].isna().any() or df["listed_on"].eq("").any():
+        listing_map = get_listed_on_map(df["symbol"].dropna().astype(str).tolist())
+        df["listed_on"] = df.apply(
+            lambda row: row.get("listed_on")
+            if pd.notnull(row.get("listed_on")) and row.get("listed_on") != ""
+            else listing_map.get(str(row.get("symbol", "")).strip().upper()),
+            axis=1,
+        )
     init_db()
     conn = sqlite3.connect(DB_PATH)
     try:
@@ -411,6 +481,14 @@ def load_latest_scan() -> Optional[pd.DataFrame]:
             conn,
             params=(latest_time,),
         )
+        if "listed_on" in df.columns and (df["listed_on"].isna().any() or df["listed_on"].eq("").any()):
+            listing_map = get_listed_on_map(df["symbol"].dropna().astype(str).tolist())
+            df["listed_on"] = df.apply(
+                lambda row: row.get("listed_on")
+                if pd.notnull(row.get("listed_on")) and row.get("listed_on") != ""
+                else listing_map.get(str(row.get("symbol", "")).strip().upper()),
+                axis=1,
+            )
         # Convert the stored reason string back to a list if possible. The ast
         # fallback keeps older local DB rows readable.
         def _parse_reason(val):

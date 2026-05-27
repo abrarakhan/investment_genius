@@ -1,0 +1,75 @@
+import pandas as pd
+import sqlite3
+
+from src.data import database
+
+
+def test_load_latest_scan_backfills_missing_listed_on(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "scanner.db"))
+    database.upsert_stocks(
+        pd.DataFrame(
+            {
+                "symbol": ["ABC", "ABC"],
+                "company_name": ["ABC Ltd", "ABC Ltd"],
+                "isin": ["INEABC", "INEABC"],
+                "series": ["EQ", "A"],
+                "scrip_code": [None, "500001"],
+            }
+        ),
+        exchange="NSE",
+        source="test",
+    )
+    database.upsert_stocks(
+        pd.DataFrame(
+            {
+                "symbol": ["ABC"],
+                "company_name": ["ABC Ltd"],
+                "isin": ["INEABC"],
+                "series": ["A"],
+                "scrip_code": ["500001"],
+            }
+        ),
+        exchange="BSE",
+        source="test",
+    )
+    database.save_scan_results(pd.DataFrame({"symbol": ["ABC"], "reason": [[]]}), "scan")
+
+    result = database.load_latest_scan()
+
+    assert result.iloc[0]["listed_on"] == "BSE/NSE"
+
+
+def test_backfill_scan_result_listings_updates_existing_rows(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "scanner.db"))
+    database.upsert_stocks(
+        pd.DataFrame(
+            {
+                "symbol": ["XYZ"],
+                "company_name": ["XYZ Ltd"],
+                "isin": ["INEXYZ"],
+                "series": ["EQ"],
+                "scrip_code": [None],
+            }
+        ),
+        exchange="NSE",
+        source="test",
+    )
+    database.init_db()
+    conn = sqlite3.connect(database.DB_PATH)
+    try:
+        conn.execute(
+            """
+            INSERT INTO scan_results (scan_name, scan_time, symbol, listed_on, reason)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            ("scan", "2026-05-27T00:00:00", "XYZ", "", "[]"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    updated = database.backfill_scan_result_listings()
+    result = database.load_latest_scan()
+
+    assert updated == 1
+    assert result.iloc[0]["listed_on"] == "NSE"
