@@ -220,6 +220,7 @@ def scan_symbols(
     limit: int = 10,
     max_symbols: Optional[int] = None,
     tradable_only: bool = True,
+    min_results: Optional[int] = None,
 ) -> pd.DataFrame:
     """Scan a list of symbols and return a ranked DataFrame of results.
 
@@ -233,6 +234,9 @@ def scan_symbols(
         Optional cap for development batches. ``None`` scans the full supplied list.
     tradable_only : bool, optional
         When True, return only rows with valid setup, passed risk filter, and levels.
+    min_results : int or None, optional
+        When set with ``tradable_only=True``, keep scanning beyond ``max_symbols``
+        until at least this many tradable rows are found or the input is exhausted.
 
     Returns
     -------
@@ -264,16 +268,38 @@ def scan_symbols(
             .reset_index(drop=True)
         )
 
-    symbols_to_process = input_df.head(max_symbols) if max_symbols else input_df
+    min_results = limit if min_results is None else min_results
+    if max_symbols:
+        initial_count = min(max_symbols, len(input_df))
+        target_batch_size = max_symbols
+    else:
+        initial_count = len(input_df)
+        target_batch_size = len(input_df)
     logger.info(
-        "Scanning %d symbols (original request: %d, cap=%s)",
-        len(symbols_to_process),
+        "Scanning up to %d symbols (original request: %d, cap=%s, min_results=%s)",
+        initial_count,
         len(input_df),
         max_symbols,
+        min_results,
     )
 
     rows = []
-    for _, row in symbols_to_process.iterrows():
+    processed = 0
+    for _, row in input_df.iterrows():
+        if max_symbols and processed >= target_batch_size:
+            current_df = pd.DataFrame(rows)
+            if not tradable_only or current_df.empty:
+                break
+            current_df = current_df[
+                current_df["setup_valid"].eq(True)
+                & current_df["risk_passed"].eq(True)
+                & current_df["entry"].notna()
+                & current_df["stop_loss"].notna()
+            ]
+            if len(current_df) >= min_results:
+                break
+            target_batch_size += max_symbols
+
         sym = row["symbol"]
         listed_on = row["listed_on"]
         try:
@@ -281,6 +307,7 @@ def scan_symbols(
         except Exception as exc:
             logger.exception("Unexpected error processing %s", sym)
             rows.append(_empty_result(sym, f"Unhandled exception: {exc}", listed_on=listed_on))
+        processed += 1
 
     result_df = pd.DataFrame(rows)
     if tradable_only and not result_df.empty:

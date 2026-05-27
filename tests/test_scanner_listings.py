@@ -81,3 +81,46 @@ def test_scan_symbols_limit_can_return_top_20(monkeypatch):
     assert len(result) == 20
     assert result.iloc[0]["symbol"] == "SYM24"
     assert result.iloc[-1]["symbol"] == "SYM5"
+
+
+def test_scan_symbols_expands_batches_until_min_results(monkeypatch):
+    processed = []
+
+    def fake_process_symbol(symbol, listed_on="NSE"):
+        processed.append(symbol)
+        index = int(symbol.replace("SYM", ""))
+        tradable = index >= 8
+        return {
+            "symbol": symbol,
+            "listed_on": listed_on,
+            "setup_type": "momentum" if tradable else "none",
+            "setup_valid": tradable,
+            "risk_passed": tradable,
+            "technical_score": 80,
+            "document_score": 50,
+            "document_reason": "",
+            "fundamental_score": 70,
+            "fundamental_reason": "",
+            "final_score": index,
+            "entry": 100 if tradable else None,
+            "stop_loss": 95 if tradable else None,
+            "target_1": 110 if tradable else None,
+            "target_2": 115 if tradable else None,
+            "exit": 110 if tradable else None,
+            "swing_window": "5-10 trading days",
+            "latest_close": 99,
+            "avg_volume20": 200000,
+            "risk_level": "Low" if tradable else "High",
+            "invalidation_rule": "",
+            "reason": [],
+        }
+
+    monkeypatch.setattr(scanner, "_process_symbol", fake_process_symbol)
+    symbols = [f"SYM{i:02d}" for i in range(25)]
+
+    result = scanner.scan_symbols(symbols, limit=20, max_symbols=5, min_results=10)
+
+    assert len(result) >= 10
+    assert len(processed) == 20
+    assert result.iloc[0]["symbol"] == "SYM19"
+    assert result.iloc[-1]["symbol"] == "SYM08"
