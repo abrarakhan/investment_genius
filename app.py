@@ -4,6 +4,7 @@ from datetime import datetime
 
 import pandas as pd
 import streamlit as st
+import yfinance as yf
 
 from src.data.database import (
     backfill_stock_sectors,
@@ -24,6 +25,23 @@ from src.services.icici_market import (
 )
 from src.services.price_data import get_price_history
 from src.services.universe_ingestion import refresh_bse_universe, refresh_nse_universe
+
+INDIA_INDEX_TICKERS = {
+    "Nifty 50": "^NSEI",
+    "Sensex": "^BSESN",
+    "Bank Nifty": "^NSEBANK",
+    "Nifty IT": "^CNXIT",
+}
+
+INDIA_SECTOR_INDEX_TICKERS = {
+    "Auto": "^CNXAUTO",
+    "Financial Services": "NIFTY_FIN_SERVICE.NS",
+    "FMCG": "^CNXFMCG",
+    "IT": "^CNXIT",
+    "Metal": "^CNXMETAL",
+    "Pharma": "^CNXPHARMA",
+    "Realty": "^CNXREALTY",
+}
 
 st.set_page_config(page_title="SwingSage Scanner", layout="wide")
 
@@ -228,6 +246,70 @@ st.markdown(
         font-weight: 700;
         white-space: nowrap;
     }
+    .market-workbench {
+        display: grid;
+        grid-template-columns: minmax(260px, 1fr) minmax(360px, 1.55fr) minmax(260px, 1fr);
+        gap: 0.75rem;
+        align-items: start;
+    }
+    .market-panel {
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: #0a101a;
+        overflow: hidden;
+        margin-bottom: 0.75rem;
+    }
+    .market-panel-title {
+        display: flex;
+        justify-content: space-between;
+        gap: 0.5rem;
+        padding: 0.58rem 0.7rem;
+        border-bottom: 1px solid var(--line);
+        background: #101927;
+        color: var(--text);
+        font-size: 0.9rem;
+        font-weight: 700;
+    }
+    .market-panel-body {
+        padding: 0.35rem 0.45rem 0.5rem;
+    }
+    .mini-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.76rem;
+        color: var(--text);
+    }
+    .mini-table th {
+        color: #b9c4d6;
+        background: #151f2d;
+        font-weight: 700;
+        text-align: right;
+        padding: 0.42rem 0.45rem;
+    }
+    .mini-table th:first-child,
+    .mini-table td:first-child {
+        text-align: left;
+    }
+    .mini-table td {
+        border-bottom: 1px solid rgba(36, 50, 71, 0.72);
+        padding: 0.42rem 0.45rem;
+        text-align: right;
+    }
+    .positive {
+        color: var(--green);
+        font-weight: 700;
+    }
+    .negative {
+        color: var(--red);
+        font-weight: 700;
+    }
+    .neutral {
+        color: var(--muted);
+        font-weight: 700;
+    }
+    .market-search input {
+        min-height: 2.45rem;
+    }
     .table-wrap {
         border: 1px solid var(--line);
         border-radius: 6px;
@@ -279,6 +361,9 @@ st.markdown(
         .market-grid {
             grid-template-columns: repeat(2, minmax(0, 1fr));
         }
+        .market-workbench {
+            grid-template-columns: 1fr;
+        }
     }
     </style>
     """,
@@ -294,6 +379,8 @@ def show_help_dialog() -> None:
         SwingSage keeps a local NSE/BSE stock universe, scans that universe for 5-10 trading day swing candidates, ranks them, and shows suggested entry, exit, and stop-loss levels.
 
         #### How to use it
+        - Start on **India Market** for a Koyfin-style overview of Indian indices, sectors, local universe coverage, and latest saved swing candidates.
+        - Switch to **Scanner Workspace** for the tools built so far: all-market scan, sector scan, universe refresh, and ICICI live quotes.
         - **Refresh the Universe** tab first if the NSE or BSE counts are empty or stale.
         - Use **Scan cap** to control how deep each scan starts. Use `0` only when you want to scan every stored NSE and BSE stock.
         - Set **Candidate count** to the number of final ideas you want, such as `20`, `40`, or `100`.
@@ -361,6 +448,216 @@ def render_dark_table(df: pd.DataFrame) -> None:
     )
 
 
+def _format_number(value: object) -> str:
+    if pd.isna(value):
+        return "-"
+    return f"{float(value):,.2f}"
+
+
+def _format_pct(value: object) -> str:
+    if pd.isna(value):
+        return "-"
+    return f"{float(value):+.2f}%"
+
+
+def render_mini_table(df: pd.DataFrame, columns: list[str]) -> None:
+    """Render a compact dashboard table."""
+    if df.empty:
+        st.caption("No data available.")
+        return
+
+    display_df = df[columns].copy()
+    html_rows = []
+    for _, row in display_df.iterrows():
+        cells = []
+        for col in columns:
+            value = row[col]
+            css_class = ""
+            if col in {"Chg", "%"} and pd.notna(value):
+                css_class = "positive" if float(value) > 0 else "negative" if float(value) < 0 else "neutral"
+            if col == "Price":
+                text = _format_number(value)
+            elif col == "%":
+                text = _format_pct(value)
+            elif col == "Chg" and pd.notna(value):
+                text = f"{float(value):+.2f}"
+            else:
+                text = str(value) if pd.notna(value) else "-"
+            cells.append(f'<td class="{css_class}">{text}</td>')
+        html_rows.append(f"<tr>{''.join(cells)}</tr>")
+
+    headers = "".join(f"<th>{col}</th>" for col in columns)
+    st.markdown(
+        f'<table class="mini-table"><thead><tr>{headers}</tr></thead><tbody>{"".join(html_rows)}</tbody></table>',
+        unsafe_allow_html=True,
+    )
+
+
+def render_market_panel(title: str, body_fn, action: str = "↗") -> None:
+    st.markdown(
+        f"""
+        <div class="market-panel">
+            <div class="market-panel-title"><span>{title}</span><span>{action}</span></div>
+            <div class="market-panel-body">
+        """,
+        unsafe_allow_html=True,
+    )
+    body_fn()
+    st.markdown("</div></div>", unsafe_allow_html=True)
+
+
+@st.cache_data(ttl=300)
+def fetch_market_snapshot(tickers: dict[str, str]) -> pd.DataFrame:
+    """Fetch India market snapshots from Yahoo Finance when available."""
+    rows = []
+    for label, ticker in tickers.items():
+        try:
+            hist = yf.Ticker(ticker).history(period="7d", interval="1d")
+            if hist.empty or "Close" not in hist.columns:
+                rows.append({"Name": label, "Price": None, "Chg": None, "%": None})
+                continue
+            closes = hist["Close"].dropna()
+            latest = float(closes.iloc[-1])
+            previous = float(closes.iloc[-2]) if len(closes) > 1 else latest
+            change = latest - previous
+            pct_change = (change / previous * 100) if previous else 0
+            rows.append({"Name": label, "Price": latest, "Chg": change, "%": pct_change})
+        except Exception:
+            rows.append({"Name": label, "Price": None, "Chg": None, "%": None})
+    return pd.DataFrame(rows)
+
+
+@st.cache_data(ttl=300)
+def fetch_normalized_performance(tickers: dict[str, str], period: str = "1mo") -> pd.DataFrame:
+    """Return normalized index performance, base 0%, for the chart."""
+    series = []
+    for label, ticker in tickers.items():
+        try:
+            hist = yf.Ticker(ticker).history(period=period, interval="1d")
+            if hist.empty or "Close" not in hist.columns:
+                continue
+            closes = hist["Close"].dropna()
+            if closes.empty:
+                continue
+            normalized = (closes / closes.iloc[0] - 1) * 100
+            frame = normalized.reset_index()
+            frame.columns = ["date", "return_pct"]
+            frame["index"] = label
+            series.append(frame)
+        except Exception:
+            continue
+    if not series:
+        return pd.DataFrame(columns=["date", "index", "return_pct"])
+    return pd.concat(series, ignore_index=True)
+
+
+def render_india_market_dashboard(nse_count: int, bse_count: int) -> None:
+    index_df = fetch_market_snapshot(INDIA_INDEX_TICKERS)
+    sector_index_df = fetch_market_snapshot(INDIA_SECTOR_INDEX_TICKERS)
+    sectors_df = load_sectors()
+    latest_df = load_latest_scan()
+    chart_df = fetch_normalized_performance(INDIA_INDEX_TICKERS)
+
+    st.markdown('<div class="market-search">', unsafe_allow_html=True)
+    search_term = st.text_input(
+        "Search",
+        value="",
+        placeholder="Search Indian stock, sector, or scanner function",
+        label_visibility="collapsed",
+    )
+    st.markdown("</div>", unsafe_allow_html=True)
+    if search_term:
+        all_stocks = pd.concat([load_stocks("NSE"), load_stocks("BSE")], ignore_index=True)
+        matches = all_stocks[
+            all_stocks["symbol"].str.contains(search_term, case=False, na=False)
+            | all_stocks["company_name"].str.contains(search_term, case=False, na=False)
+        ].head(20)
+        render_dark_table(matches[["exchange", "symbol", "company_name", "sector", "industry"]])
+
+    left_col, center_col, right_col = st.columns([1.05, 1.65, 1.05], gap="small")
+    with left_col:
+        render_market_panel(
+            "India Equity Markets",
+            lambda: render_mini_table(index_df, ["Name", "Price", "Chg", "%"]),
+        )
+        render_market_panel(
+            "India Equity Sectors",
+            lambda: render_mini_table(sector_index_df, ["Name", "Price", "Chg", "%"]),
+        )
+        render_market_panel(
+            "Local Universe",
+            lambda: render_mini_table(
+                pd.DataFrame(
+                    [
+                        {"Name": "NSE stocks", "Price": nse_count, "Chg": None, "%": None},
+                        {"Name": "BSE stocks", "Price": bse_count, "Chg": None, "%": None},
+                        {"Name": "Sectors tracked", "Price": len(sectors_df), "Chg": None, "%": None},
+                    ]
+                ),
+                ["Name", "Price", "Chg", "%"],
+            ),
+        )
+
+    with center_col:
+        render_market_panel(
+            "India Market Pulse",
+            lambda: render_dark_table(
+                pd.DataFrame(
+                    [
+                        {
+                            "Signal": "Coverage",
+                            "Detail": f"{nse_count + bse_count:,} stored NSE/BSE listings available for scanning.",
+                        },
+                        {
+                            "Signal": "Sector map",
+                            "Detail": f"{len(sectors_df)} India sectors are available for sector-first scanning.",
+                        },
+                        {
+                            "Signal": "Swing workflow",
+                            "Detail": "Open Scanner Workspace to run all-market or sector-specific eligibility scans.",
+                        },
+                    ]
+                )
+            ),
+            action="",
+        )
+        st.markdown(
+            '<div class="market-panel"><div class="market-panel-title"><span>Normalized Performance</span><span>1M</span></div><div class="market-panel-body">',
+            unsafe_allow_html=True,
+        )
+        if chart_df.empty:
+            st.caption("Live index history is unavailable right now.")
+        else:
+            st.line_chart(chart_df, x="date", y="return_pct", color="index", height=360)
+        st.markdown("</div></div>", unsafe_allow_html=True)
+
+    with right_col:
+        top_sector_df = (
+            sectors_df.sort_values("stock_count", ascending=False)
+            .rename(columns={"sector": "Name", "stock_count": "Price"})
+            .head(10)
+        )
+        top_sector_df["Chg"] = None
+        top_sector_df["%"] = None
+        render_market_panel(
+            "Largest Stored Sectors",
+            lambda: render_mini_table(top_sector_df, ["Name", "Price", "Chg", "%"]),
+        )
+        if latest_df is None or latest_df.empty:
+            signal_df = pd.DataFrame(
+                [{"Name": "No saved scan", "Price": None, "Chg": None, "%": None}]
+            )
+        else:
+            signal_df = latest_df[["symbol", "final_score", "latest_close"]].head(8).rename(
+                columns={"symbol": "Name", "final_score": "Price", "latest_close": "Chg"}
+            )
+            signal_df["%"] = None
+        render_market_panel(
+            "Latest Swing Candidates",
+            lambda: render_mini_table(signal_df, ["Name", "Price", "Chg", "%"]),
+        )
+
+
 def run_swing_scan(
     universe_df: pd.DataFrame,
     result_count: int,
@@ -423,6 +720,17 @@ with st.sidebar:
 
 nse_count = count_stocks("NSE")
 bse_count = count_stocks("BSE")
+active_page = st.segmented_control(
+    "Workspace page",
+    options=["India Market", "Scanner Workspace"],
+    default="India Market",
+    label_visibility="collapsed",
+)
+if active_page == "India Market":
+    render_india_market_dashboard(nse_count, bse_count)
+    st.caption("Research tool only. Validate data, liquidity, and risk before trading.")
+    st.stop()
+
 scan_target = "All NSE+BSE" if scan_limit == 0 else f"{scan_limit} each"
 st.markdown(
     f"""
