@@ -172,6 +172,25 @@ st.markdown(
         color: var(--text);
         font-weight: 600;
     }
+    .st-key-help_button {
+        position: fixed;
+        top: 4.65rem;
+        right: 1rem;
+        z-index: 1000;
+        width: 7rem;
+    }
+    .st-key-help_button button {
+        border-radius: 5px;
+        border: 1px solid #3a4d68;
+        background: #142033;
+        color: var(--text);
+        min-height: 2.35rem;
+        font-weight: 700;
+    }
+    .st-key-help_button button:hover {
+        border-color: var(--blue);
+        color: #ffffff;
+    }
     .section-note {
         border: 1px solid var(--line);
         border-left: 3px solid var(--blue);
@@ -263,22 +282,65 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-st.markdown(
-    f"""
-    <div class="terminal-header">
-        <div>
-            <div class="terminal-title">SwingSage Terminal</div>
-            <div class="terminal-subtitle">NSE/BSE universe storage, document-aware fundamentals, and 5-10 day swing candidates</div>
-        </div>
+
+@st.dialog("SwingSage Help", width="large")
+def show_help_dialog() -> None:
+    st.markdown(
+        """
+        #### What this app does
+        SwingSage keeps a local NSE/BSE stock universe, scans that universe for 5-10 trading day swing candidates, ranks them, and shows suggested entry, exit, and stop-loss levels.
+
+        #### How to use it
+        - **Refresh the Universe** tab first if the NSE or BSE counts are empty or stale.
+        - Use **Scan cap** to control how deep each scan starts. Use `0` only when you want to scan every stored NSE and BSE stock.
+        - Set **Candidate count** to the number of final ideas you want, such as `20`, `40`, or `100`.
+        - Set **20D avg volume floor** to remove illiquid stocks from the final list.
+        - Click **Scan NSE + BSE** in the Screen tab and review the ranked candidates.
+
+        #### Key terms
+        - **Universe** is the local database of NSE and BSE listed stocks that the scanner can analyze.
+        - **BSE CSV source** is optional. Leave it blank to use the default BSE source, or provide your own BSE scrip-master/bhavcopy CSV source.
+        - **Live symbols** is a small comma-separated watchlist for the Live Quotes tab only, for example `RELIANCE,TCS,INFY`.
+        - **Listed on** shows whether a stock came from NSE, BSE, or both.
+
+        #### Reading the result table
+        - **Final score** combines technical, document, and fundamental scores.
+        - **Entry** is the suggested trigger area for the trade idea.
+        - **Exit** and **target_2** are profit-taking levels.
+        - **Stop loss** is the invalidation level for risk control.
+        - **Reason** explains why the scanner liked or filtered the setup.
+        """
+    )
+
+
+header = st.container()
+with header:
+    st.markdown('<div class="terminal-header">', unsafe_allow_html=True)
+    title_col, help_col = st.columns([5, 1.15], vertical_alignment="center")
+    with title_col:
+        st.markdown(
+            """
+            <div>
+                <div class="terminal-title">SwingSage Terminal</div>
+                <div class="terminal-subtitle">NSE/BSE universe storage, document-aware fundamentals, and 5-10 day swing candidates</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with help_col:
+        if st.button("Help", key="help_button", use_container_width=True):
+            show_help_dialog()
+    st.markdown(
+        f"""
         <div class="status-strip">
             <div class="status-pill">Mode <strong>Research</strong></div>
             <div class="status-pill">Window <strong>5-10D</strong></div>
             <div class="status-pill">Updated <strong>{datetime.now().strftime("%d %b %Y %H:%M")}</strong></div>
         </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
+        """,
+        unsafe_allow_html=True,
+    )
+    st.markdown("</div>", unsafe_allow_html=True)
 
 
 def render_dark_table(df: pd.DataFrame) -> None:
@@ -301,7 +363,6 @@ with st.sidebar:
     bse_source = st.text_input(
         "BSE CSV source",
         value="",
-        help="Optional override. Leave blank to use BSE's public active-equity endpoint.",
     )
     st.header("Screen")
     scan_limit = st.number_input(
@@ -309,7 +370,6 @@ with st.sidebar:
         min_value=0,
         value=25,
         step=25,
-        help="0 scans every stored symbol. Otherwise this is the first batch size per exchange; scanner expands until it fills the requested output or exhausts the batch expansion.",
     )
     result_count = st.number_input(
         "Candidate count",
@@ -317,7 +377,6 @@ with st.sidebar:
         max_value=100,
         value=20,
         step=5,
-        help="Number of final swing candidates to show and save.",
     )
     min_avg_volume = st.number_input("20D avg volume floor", min_value=0, value=100_000, step=10_000)
     st.header("Live")
