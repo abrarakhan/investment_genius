@@ -1,0 +1,6 @@
+breeze-connect
+pandas
+streamlit
+yfinance
+ta
+pytest
