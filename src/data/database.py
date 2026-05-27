@@ -13,6 +13,8 @@ from typing import Optional
 import pandas as pd
 import logging
 
+from src.services.sector_classifier import classify_sector
+
 # Configure logger for this module
 logger = logging.getLogger(__name__)
 
@@ -167,7 +169,8 @@ def upsert_stocks(df: pd.DataFrame, exchange: str, source: str) -> int:
                 symbol,
                 row.get("company_name"),
                 row.get("isin"),
-                row.get("sector"),
+                row.get("sector")
+                or classify_sector(symbol, row.get("company_name"), row.get("industry")),
                 row.get("industry"),
                 row.get("series"),
                 row.get("scrip_code"),
@@ -217,6 +220,31 @@ def load_stocks(exchange: str = "NSE", limit: Optional[int] = None) -> pd.DataFr
             query += " LIMIT ?"
             params.append(limit)
         return pd.read_sql_query(query, conn, params=params)
+    finally:
+        conn.close()
+
+
+def backfill_stock_sectors() -> int:
+    """Infer broad sectors for existing stock rows missing sector metadata."""
+    init_db()
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        rows = conn.execute(
+            """
+            SELECT id, symbol, company_name, industry, sector
+            FROM stocks
+            WHERE sector IS NULL OR sector = '' OR sector = 'Unclassified'
+            """
+        ).fetchall()
+        updates = []
+        for row_id, symbol, company_name, industry, current_sector in rows:
+            inferred_sector = classify_sector(symbol, company_name, industry)
+            if inferred_sector != (current_sector or ""):
+                updates.append((inferred_sector, row_id))
+        if updates:
+            conn.executemany("UPDATE stocks SET sector = ? WHERE id = ?", updates)
+            conn.commit()
+        return len(updates)
     finally:
         conn.close()
 

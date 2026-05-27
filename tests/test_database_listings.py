@@ -2,6 +2,7 @@ import pandas as pd
 import sqlite3
 
 from src.data import database
+from src.services.sector_classifier import classify_sector
 
 
 def test_load_latest_scan_backfills_missing_listed_on(tmp_path, monkeypatch):
@@ -116,3 +117,29 @@ def test_load_sectors_and_sector_stocks(tmp_path, monkeypatch):
     assert sector_counts["Information Technology"] == 1
     assert sector_counts["Unclassified"] == 1
     assert financial_stocks["symbol"].tolist() == ["BANKA", "BANKB"]
+
+
+def test_backfill_stock_sectors_infers_missing_sector(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "scanner.db"))
+    database.upsert_stocks(
+        pd.DataFrame(
+            {
+                "symbol": ["HDFCBANK", "INFY"],
+                "company_name": ["HDFC Bank Limited", "Infosys Limited"],
+                "isin": ["INEBANK", "INETECH"],
+                "series": ["EQ", "EQ"],
+                "scrip_code": [None, None],
+            }
+        ),
+        exchange="NSE",
+        source="test",
+    )
+
+    sectors = database.load_sectors()
+
+    assert set(sectors["sector"]) >= {"Financial Services", "Information Technology"}
+
+
+def test_classify_sector_uses_company_keywords():
+    assert classify_sector("ABC", "ABC Pharma Limited") == "Pharmaceuticals & Healthcare"
+    assert classify_sector("XYZ", "XYZ Cement Limited") == "Cement & Construction Materials"

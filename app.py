@@ -6,6 +6,7 @@ import pandas as pd
 import streamlit as st
 
 from src.data.database import (
+    backfill_stock_sectors,
     count_stocks,
     load_latest_scan,
     load_sectors,
@@ -540,6 +541,9 @@ with tab_sectors:
     )
     sector_exchange = st.radio("Sector universe", options=["All", "NSE", "BSE"], horizontal=True)
     sector_exchange_filter = None if sector_exchange == "All" else sector_exchange
+    inferred_count = backfill_stock_sectors()
+    if inferred_count:
+        st.caption(f"Inferred sectors for {inferred_count:,} existing stocks from company names.")
     sectors_df = load_sectors(sector_exchange_filter)
     if sectors_df.empty:
         st.warning("No sectors found yet. Refresh the NSE and BSE universes first.")
