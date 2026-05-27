@@ -155,6 +155,7 @@ st.markdown(
     }
     div[data-testid="stSegmentedControl"] button,
     button[data-testid="stBaseButton-segmented_control"],
+    button[data-testid="stBaseButton-pills"],
     div[data-testid="stNumberInput"] button,
     button[data-testid^="stNumberInput"],
     div[data-testid="stSelectbox"] div[data-baseweb="select"] {
@@ -165,10 +166,24 @@ st.markdown(
     div[data-testid="stSegmentedControl"] button[aria-pressed="true"],
     div[data-testid="stSegmentedControl"] button[aria-checked="true"],
     button[data-testid="stBaseButton-segmented_control"]:focus,
-    button[data-testid="stBaseButton-segmented_control"]:active {
+    button[data-testid="stBaseButton-segmented_control"]:active,
+    button[data-testid="stBaseButton-pills"]:focus,
+    button[data-testid="stBaseButton-pills"]:active {
         background: #16304b !important;
         color: #ffffff !important;
         border-color: var(--blue) !important;
+    }
+    button[data-testid="stBaseButton-pills"]:hover {
+        background: #111c2d !important;
+        color: #ffffff !important;
+        border-color: var(--blue) !important;
+    }
+    div[data-testid="stRadio"] label,
+    div[data-testid="stRadio"] label * {
+        color: var(--text) !important;
+    }
+    div[data-testid="stRadio"] div[role="radiogroup"] {
+        gap: 1rem;
     }
     div[data-baseweb="popover"],
     div[data-baseweb="menu"] {
