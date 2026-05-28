@@ -47,6 +47,19 @@ def test_get_live_quotes_uses_breeze_cash_quote(monkeypatch):
     assert FakeBreezeConnect.calls[0]["product_type"] == "cash"
 
 
+def test_get_live_quotes_uses_selected_exchange(monkeypatch):
+    fake_module = types.SimpleNamespace(BreezeConnect=FakeBreezeConnect)
+    monkeypatch.setitem(sys.modules, "breeze_connect", fake_module)
+    monkeypatch.setenv("ICICI_BREEZE_API_KEY", "api-key")
+    monkeypatch.setenv("ICICI_BREEZE_API_SECRET", "api-secret")
+    monkeypatch.setenv("ICICI_BREEZE_SESSION_TOKEN", "session-token")
+    FakeBreezeConnect.calls = []
+
+    icici_market.get_live_quotes(["reliance"], exchange_code="BSE")
+
+    assert FakeBreezeConnect.calls[0]["exchange_code"] == "BSE"
+
+
 def test_get_missing_icici_credentials(monkeypatch):
     monkeypatch.delenv("ICICI_BREEZE_API_KEY", raising=False)
     monkeypatch.delenv("ICICI_BREEZE_API_SECRET", raising=False)

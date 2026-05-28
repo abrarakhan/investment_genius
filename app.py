@@ -857,7 +857,7 @@ def render_live_trade_launcher(key_prefix: str, default_symbol: str = "RELIANCE"
         else:
             with st.spinner(f"Fetching {exchange} live quote for {selected_symbol}..."):
                 try:
-                    quote_df = get_live_quotes([selected_symbol])
+                    quote_df = get_live_quotes([selected_symbol], exchange_code=exchange)
                     if not quote_df.empty:
                         quote_df.insert(0, "exchange", exchange)
                     render_dark_table(quote_df)

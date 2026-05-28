@@ -139,19 +139,20 @@ def _normalise_quote(symbol: str, payload: dict) -> dict:
     }
 
 
-def get_live_quotes(symbols: list[str]) -> pd.DataFrame:
-    """Fetch live NSE cash-equity quotes from ICICI Breeze."""
+def get_live_quotes(symbols: list[str], exchange_code: str = "NSE") -> pd.DataFrame:
+    """Fetch live cash-equity quotes from ICICI Breeze."""
     if not symbols:
         return pd.DataFrame(columns=QUOTE_COLUMNS)
 
     breeze = _get_breeze_client()
     rows = []
+    exchange_code = exchange_code.strip().upper() or "NSE"
     for symbol in symbols:
         stock_code = symbol.strip().upper()
         try:
             response = breeze.get_quotes(
                 stock_code=stock_code,
-                exchange_code="NSE",
+                exchange_code=exchange_code,
                 product_type="cash",
                 expiry_date="",
                 right="",
