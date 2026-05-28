@@ -1025,15 +1025,24 @@ with tab_sectors:
     if sectors_df.empty:
         st.warning("No sectors found yet. Refresh the NSE and BSE universes first.")
     else:
-        sector_options = sectors_df["sector"].tolist()
-        selected_sector = st.pills(
-            "Select sector",
-            options=sector_options,
-            default=sector_options[0],
-            selection_mode="single",
-        )
         sector_summary_cols = ["sector", "stock_count", "exchanges"]
-        render_dark_table(sectors_df[sector_summary_cols])
+        sector_table_df = sectors_df[sector_summary_cols].copy().reset_index(drop=True)
+        st.caption("Click a sector row to view stocks and scan that sector.")
+        sector_selection = st.dataframe(
+            sector_table_df,
+            key="sector_screener_table",
+            hide_index=True,
+            use_container_width=True,
+            on_select="rerun",
+            selection_mode="single-row",
+        )
+        selected_sector_rows = (
+            sector_selection.selection.rows
+            if sector_selection and sector_selection.selection
+            else []
+        )
+        selected_sector_index = selected_sector_rows[0] if selected_sector_rows else 0
+        selected_sector = str(sector_table_df.loc[selected_sector_index, "sector"])
 
         if selected_sector:
             sector_stocks_df = load_stocks_by_sector(selected_sector, sector_exchange_filter)
