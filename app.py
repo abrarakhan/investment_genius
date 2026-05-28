@@ -533,29 +533,27 @@ def format_reason(value: object) -> str:
 
 
 def render_top_swing_candidates(df: pd.DataFrame) -> str:
-    """Render latest candidates without reason column and show selected reason."""
+    """Render latest candidates as clickable rows and show selected reason."""
     display_df = df.copy().reset_index(drop=True)
     if "reason" not in display_df.columns:
         display_df["reason"] = ""
 
-    radio_options = list(display_df.index)
-
-    def option_label(index: int) -> str:
-        row = display_df.loc[index]
-        symbol = row.get("symbol", "Unknown")
-        listed_on = row.get("listed_on", "-")
-        final_score = row.get("final_score", "-")
-        return f"{symbol} | {listed_on} | score {final_score}"
-
-    selected_index = st.radio(
-        "Select stock to view reason",
-        options=radio_options,
-        format_func=option_label,
-        horizontal=False,
-        key="top_swing_candidate_reason",
-    )
     table_df = display_df.drop(columns=["reason"], errors="ignore")
-    render_dark_table(table_df)
+    for col in table_df.columns:
+        table_df[col] = table_df[col].apply(
+            lambda value: "; ".join(map(str, value)) if isinstance(value, list) else value
+        )
+    st.caption("Click a row to view the reason below.")
+    selection = st.dataframe(
+        table_df,
+        key="top_swing_candidate_table",
+        hide_index=True,
+        use_container_width=True,
+        on_select="rerun",
+        selection_mode="single-row",
+    )
+    selected_rows = selection.selection.rows if selection and selection.selection else []
+    selected_index = selected_rows[0] if selected_rows else 0
 
     selected_row = display_df.loc[selected_index]
     selected_symbol = str(selected_row.get("symbol", "Selected stock"))
