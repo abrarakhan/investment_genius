@@ -1,6 +1,7 @@
 """SwingSage Streamlit app."""
 
 from datetime import datetime
+from html import escape
 
 import pandas as pd
 import streamlit as st
@@ -226,6 +227,25 @@ st.markdown(
         background: linear-gradient(180deg, rgba(17, 26, 41, 0.96), rgba(10, 16, 26, 0.96));
         padding: 0.8rem;
         margin-top: 1rem;
+    }
+    .reason-card {
+        border: 1px solid var(--line);
+        border-left: 3px solid var(--amber);
+        border-radius: 6px;
+        background: rgba(13, 20, 32, 0.92);
+        padding: 0.75rem 0.85rem;
+        margin: 0.75rem 0 1rem;
+    }
+    .reason-title {
+        color: var(--text);
+        font-size: 0.92rem;
+        font-weight: 800;
+        margin-bottom: 0.25rem;
+    }
+    .reason-subtitle {
+        color: var(--muted);
+        font-size: 0.76rem;
+        margin-bottom: 0.45rem;
     }
     .terminal-header {
         display: flex;
@@ -532,8 +552,22 @@ def format_reason(value: object) -> str:
     return text or "No reason stored for this candidate."
 
 
-def render_top_swing_candidates(df: pd.DataFrame) -> str:
-    """Render latest candidates as clickable rows and show selected reason."""
+def format_reason_html(value: object) -> str:
+    """Format stored scanner reasons as safe HTML."""
+    if isinstance(value, list):
+        items = [str(item) for item in value if str(item).strip()]
+    elif pd.isna(value):
+        items = []
+    else:
+        text = str(value).strip()
+        items = [text] if text else []
+    if not items:
+        return "<p>No reason stored for this candidate.</p>"
+    return "<ul>" + "".join(f"<li>{escape(item)}</li>" for item in items) + "</ul>"
+
+
+def render_selectable_candidate_table(df: pd.DataFrame, key: str, caption: str) -> str:
+    """Render candidates as clickable rows and show selected reason."""
     display_df = df.copy().reset_index(drop=True)
     if "reason" not in display_df.columns:
         display_df["reason"] = ""
@@ -543,10 +577,10 @@ def render_top_swing_candidates(df: pd.DataFrame) -> str:
         table_df[col] = table_df[col].apply(
             lambda value: "; ".join(map(str, value)) if isinstance(value, list) else value
         )
-    st.caption("Click a row to view the reason below.")
+    st.caption(caption)
     selection = st.dataframe(
         table_df,
-        key="top_swing_candidate_table",
+        key=key,
         hide_index=True,
         use_container_width=True,
         on_select="rerun",
@@ -557,10 +591,26 @@ def render_top_swing_candidates(df: pd.DataFrame) -> str:
 
     selected_row = display_df.loc[selected_index]
     selected_symbol = str(selected_row.get("symbol", "Selected stock"))
-    st.markdown("#### Reason")
-    st.markdown(f"**{selected_symbol}**")
-    st.markdown(format_reason(selected_row.get("reason")))
+    st.markdown(
+        f"""
+        <div class="reason-card">
+            <div class="reason-title">Reason</div>
+            <div class="reason-subtitle">{escape(selected_symbol)}</div>
+            {format_reason_html(selected_row.get("reason"))}
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
     return selected_symbol
+
+
+def render_top_swing_candidates(df: pd.DataFrame) -> str:
+    """Render latest candidates as clickable rows and show selected reason."""
+    return render_selectable_candidate_table(
+        df,
+        key="top_swing_candidate_table",
+        caption="Click a row to view the reason below.",
+    )
 
 
 def _format_number(value: object) -> str:
@@ -989,7 +1039,11 @@ with tab_screen:
                     )
                 else:
                     st.success(f"Top {int(result_count)} swing candidates finalised.")
-                render_dark_table(final_df[display_cols])
+                render_selectable_candidate_table(
+                    final_df[display_cols],
+                    key="fresh_scan_candidate_table",
+                    caption="Click a candidate row to view why it was selected.",
+                )
 
                 selected_symbol = st.selectbox("Inspect candidate chart", options=list(final_df["symbol"]))
                 price_df = get_price_history(selected_symbol)
@@ -1100,7 +1154,11 @@ with tab_sectors:
                             "reason",
                         ]
                         st.success(f"Found {len(sector_final_df)} swing candidates in {selected_sector}.")
-                        render_dark_table(sector_final_df[display_cols])
+                        render_selectable_candidate_table(
+                            sector_final_df[display_cols],
+                            key=f"sector_scan_candidate_table_{selected_sector}",
+                            caption="Click a candidate row to view why it was selected.",
+                        )
 
 with tab_universe:
     st.subheader("Exchange Universe")
